@@ -871,6 +871,11 @@ class HermesConversationEntity(
             if entry is None or entry.domain != "mobile_app":
                 continue
             if (channel := channels.get(entry.data.get("webhook_id"))) is None:
+                _LOGGER.info(
+                    "%s has no local push connection; its late answer stays a "
+                    "persistent notification",
+                    entry.title,
+                )
                 return False
 
             async def unconfirmed(_data: dict[str, Any]) -> None:
@@ -888,6 +893,7 @@ class HermesConversationEntity(
                 channel.async_send_notification(
                     {"message": "TTS", "data": {"tts_text": message}}, unspoken
                 )
+            _LOGGER.debug("Late answer sent to %s over local push", entry.title)
             return True
         return False
 
