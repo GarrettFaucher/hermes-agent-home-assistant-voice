@@ -140,7 +140,7 @@ These are under the integration's **Configure** button.
 | Start-over phrases | `start over, new conversation, reset conversation` | Saying exactly one of these starts a fresh Hermes conversation without asking Hermes. Clear it to turn this off |
 | New session after idle | 20 min | Start a fresh Hermes session when a conversation has had no activity for this long. `0` turns this off |
 | Memory session key | `homeassistant:assist` | Sent as `X-Hermes-Session-Key` to scope long-term memory. Clear it to turn this off |
-| Hand-off after | 15 s (max 29) | If Hermes hasn't started speaking by then, say "I'm working on that" and deliver the answer when it's ready. The working cue doesn't count as speaking. `0` waits instead |
+| Hand-off after | 15 s (max 29) | If Hermes hasn't started speaking by then, or goes silent this long while a tool runs, say "I'm working on that" and deliver the answer when it's ready. `0` waits instead |
 | Stream replies | on | Let the voice device start speaking as Hermes writes the reply. Turn off to wait for the whole answer |
 | Working cue | `One moment.` | Said when Hermes starts using a tool before it has said anything. Clear it to turn this off |
 | Maximum response time | 600 s | Give up on a Hermes request after this long |
@@ -163,9 +163,9 @@ the mic stayed open for nothing.
 ### Long-running requests
 
 Agent turns that use a lot of tools, like checking email or doing research, can take
-minutes. If Hermes hasn't started speaking by the hand-off time the speaker says
-"I'm working on that…" and goes back to idle. When Hermes finishes, the answer is read
-out on the same device with
+minutes. If Hermes hasn't started speaking by the hand-off time, or says something and then
+stays silent that long while a tool runs, the speaker says "I'm working on that…" and goes
+back to idle. When Hermes finishes, the answer is read out on the same device with
 `assist_satellite.announce`. Requests typed in the Home Assistant UI, where there's no
 satellite, get a persistent notification instead. If you ask for something else while a
 request is still running, it goes to a separate Hermes conversation so it isn't stuck
@@ -189,6 +189,12 @@ text-to-speech at once instead of waiting for the first 60 characters. If Hermes
 something before the tool ("Checking your email."), that sentence is spoken at that moment
 and the cue is skipped. This needs a text-to-speech engine that streams; others say only
 the answer.
+
+Once something has been said, the audio stream is open while Hermes works. A player that
+gets no audio for longer than its read timeout fetches the stream again and repeats
+everything said so far: the Home Assistant Android app before 2026.12 does that after 8
+seconds. That is why silence during work is limited by the hand-off time. With such a
+player, set **Hand-off after** below its timeout (6 s for that app).
 
 ### Late answers on a phone
 

@@ -1250,6 +1250,44 @@ async def test_stream_still_working_after_the_cue_is_handed_off(
     assert [call.data["message"] for call in announce_calls] == ["3 unread emails."]
 
 
+async def test_stream_silence_after_hermes_own_words_is_handed_off(
+    hass: HomeAssistant,
+    handoff_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    announce_calls,
+) -> None:
+    """A player re-fetches a stalled audio stream and repeats what was said.
+
+    So a tool that runs past the hand-off time ends the turn even after Hermes
+    said something itself, and only what was not said is delivered later.
+    """
+    await hass.async_block_till_done()
+    gate = asyncio.Event()
+    head = (
+        sse_frame("response.created")
+        + sse_delta("Checking your email.")
+        + sse_tool_call("read_email")
+    )
+    tail = sse_delta("\n\n**3** unread emails.") + sse_frame("response.completed")
+
+    async def gated(method, url, data):
+        return GatedSSEResponse(method, url, head, gate, tail)
+
+    aioclient_mock.post(RESPONSES, side_effect=gated)
+
+    result = await _converse(hass, "how many unread emails?", satellite_id=SATELLITE)
+
+    assert result.response.speech["plain"]["speech"] == HANDOFF_MESSAGE
+    working, handed_off = _assistant_messages(hass, result.conversation_id)
+    assert working.content == "Checking your email.\n\n "
+    assert handed_off.content == HANDOFF_MESSAGE
+
+    gate.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [call.data["message"] for call in announce_calls] == ["3 unread emails."]
+
+
 async def test_reply_stream_speaks_held_text_when_a_tool_starts() -> None:
     """A sentence with nothing after it is not held back until the tool is done."""
     tool_running = asyncio.Event()

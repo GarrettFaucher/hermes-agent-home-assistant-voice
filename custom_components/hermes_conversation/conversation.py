@@ -628,7 +628,7 @@ class HermesConversationEntity(
             )
             async for _content in chat_log.async_add_delta_content_stream(
                 user_input.agent_id,
-                self._drain_stream(stream, kind, payload, deadline),
+                self._drain_stream(stream, kind, payload, handoff, deadline),
             ):
                 pass
             if stream.handed_off:
@@ -657,15 +657,25 @@ class HermesConversationEntity(
         return result
 
     async def _drain_stream(
-        self, stream: _ReplyStream, kind: str, payload: Any, deadline: float | None
+        self,
+        stream: _ReplyStream,
+        kind: str,
+        payload: Any,
+        handoff: float,
+        deadline: float | None,
     ) -> AsyncIterator[conversation.AssistantContentDeltaDict]:
         """Hand the reply's sentences and tool calls to the chat log as deltas.
 
         Assist starts text-to-speech at a tool call that follows some text, so
         what was said before Hermes went to work is heard while it works. If
         Hermes went to work without a word, the working cue is said for it.
-        The cue is not Hermes speaking: until Hermes' own first sentence the
-        hand-off deadline still ends the turn.
+
+        From then on the audio stream is open, and a player that gets no audio
+        for longer than its read timeout fetches it again and plays everything
+        said so far once more (the Android app before 2026.12 waits 8 s). So
+        while Hermes works, silence is bounded: nothing new within the
+        hand-off time of the last sentence ends the turn with the hand-off
+        message, and the rest of the answer is delivered later.
         """
         cue = _speakable(self.entry.options.get(CONF_CUE, DEFAULT_CUE))
         # A tool ran since the current assistant message began: what Hermes
@@ -681,10 +691,14 @@ class HermesConversationEntity(
                 sentence, raw_len = payload
                 stream.mark_spoken(raw_len)
                 yield {"content": sentence}
+                if handoff:
+                    deadline = time.monotonic() + handoff
             elif kind == "tool":
                 if cue and not stream.spoken:
                     yield {"content": f"{cue}{_SENTENCE_BREAK}"}
                     cue = ""
+                    if handoff:
+                        deadline = time.monotonic() + handoff
                 worked = True
                 yield {
                     "tool_calls": [
@@ -711,8 +725,9 @@ class HermesConversationEntity(
                     }
                 return
             try:
+                # Mid-answer Hermes is writing, not working: no limit there.
                 kind, payload = await stream.next(
-                    None if stream.spoken else _time_left(deadline)
+                    _time_left(deadline) if worked or not stream.spoken else None
                 )
             except TimeoutError:
                 stream.handed_off = True
