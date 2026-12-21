@@ -253,9 +253,9 @@ class HermesConversationEntity(
         # Satellite entity_id -> (question it was asked, Hermes conversation
         # that asked it), for late answers delivered with start_conversation.
         self._follow_ups: dict[str, tuple[str, str]] = {}
-        # Phone device_id -> (Hermes conversation that asked it a late
-        # question, monotonic time it was sent).
-        self._phone_questions: dict[str, tuple[str, float]] = {}
+        # Device id -> (Hermes conversation that asked a late question the
+        # device could not be made to listen for, monotonic time it was sent).
+        self._late_questions: dict[str, tuple[str, float]] = {}
         # HA conversation_id -> Hermes conversation name, when not the default.
         self._linked: OrderedDict[str, str] = OrderedDict()
         # Monotonic time of the last turn per Assist conversation.
@@ -444,10 +444,10 @@ class HermesConversationEntity(
                 conversation_id, f"homeassistant-{conversation_id}-{ulid_now()}"
             )
         if user_input.device_id and (
-            asked := self._phone_questions.pop(user_input.device_id, None)
+            asked := self._late_questions.pop(user_input.device_id, None)
         ):
             # A phone cannot be made to listen: the answer to a late question
-            # comes as that phone's next request, in a new HA conversation.
+            # comes as that device's next request, in a new HA conversation.
             hermes_conversation, asked_at = asked
             if time.monotonic() - asked_at < _PHONE_ANSWER_WINDOW:
                 self._link(conversation_id, hermes_conversation)
@@ -849,13 +849,11 @@ class HermesConversationEntity(
                 _LOGGER.warning("Could not announce on %s: %s", satellite_id, err)
             else:
                 return
-        if user_input.device_id and self._push_to_phone(user_input.device_id, message):
+        if device_id := user_input.device_id:
             if self._needs_follow_up(message):
-                self._phone_questions[user_input.device_id] = (
-                    hermes_conversation,
-                    time.monotonic(),
-                )
-            return
+                self._late_questions[device_id] = (hermes_conversation, time.monotonic())
+            if self._push_to_phone(device_id, message):
+                return
         persistent_notification.async_create(self.hass, message, title="Hermes Agent")
 
     @callback
