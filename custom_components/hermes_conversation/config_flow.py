@@ -27,6 +27,7 @@ from homeassistant.helpers.selector import (
 
 from .api import HermesAuthError, HermesClient, HermesConnectionError
 from .const import (
+    CONF_CUE,
     CONF_API_KEY,
     CONF_HANDOFF,
     CONF_MODEL,
@@ -37,6 +38,7 @@ from .const import (
     CONF_SESSION_KEY,
     CONF_TIMEOUT,
     CONF_URL,
+    DEFAULT_CUE,
     DEFAULT_HANDOFF,
     DEFAULT_PROMPT,
     DEFAULT_RESET_PHRASES,
@@ -204,7 +206,7 @@ class HermesOptionsFlow(OptionsFlowWithReload):
         if user_input is not None:
             # The form leaves out fields the user emptied. Store these as
             # empty so they stay off instead of falling back to the defaults.
-            for field in (CONF_SESSION_KEY, CONF_RESET_PHRASES):
+            for field in (CONF_SESSION_KEY, CONF_RESET_PHRASES, CONF_CUE):
                 user_input.setdefault(field, "")
             return self.async_create_entry(data=user_input)
 
@@ -266,6 +268,12 @@ class HermesOptionsFlow(OptionsFlowWithReload):
                     CONF_STREAM,
                     default=options.get(CONF_STREAM, DEFAULT_STREAM),
                 ): bool,
+                vol.Optional(
+                    CONF_CUE,
+                    description={
+                        "suggested_value": options.get(CONF_CUE, DEFAULT_CUE)
+                    },
+                ): TextSelector(),
                 vol.Required(
                     CONF_TIMEOUT,
                     default=options.get(CONF_TIMEOUT, DEFAULT_TIMEOUT),

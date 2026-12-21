@@ -86,3 +86,18 @@ def hermes_sse(*deltas: str, failed: str | None = None) -> str:
     else:
         body += sse_frame("response.completed")
     return body
+
+
+def sse_tool_call(name: str, call_id: str = "call_1", **arguments) -> str:
+    """A response.output_item.added frame announcing a tool call, as Hermes sends it."""
+    return sse_frame(
+        "response.output_item.added",
+        item={
+            "id": f"fc_{call_id}",
+            "type": "function_call",
+            "status": "in_progress",
+            "name": name,
+            "call_id": call_id,
+            "arguments": json.dumps(arguments),
+        },
+    )

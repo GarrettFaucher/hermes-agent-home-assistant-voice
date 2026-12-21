@@ -22,8 +22,12 @@ Hermes can also control Home Assistant, so "turn off the kitchen lights" still w
   lights" or "next song" means that room.
 - Follow-ups keep their context, and when Hermes asks you something the device keeps
   listening so you can answer without the wake word.
+- When Hermes starts using a tool without saying anything first, the device says "One
+  moment." right away, so a slow answer doesn't begin with silence.
 - Slow requests don't time out. If Hermes is still working after 15 seconds (you can change
   this), the speaker says "I'm working on that" and reads out the answer when it's ready.
+  Asked from the Home Assistant app on a phone, the late answer is sent to that phone and
+  read out there.
 - Saying "start over" begins a fresh Hermes conversation.
 - Voice requests can share Hermes's long-term memory with your other chats, or be kept
   separate.
@@ -136,8 +140,9 @@ These are under the integration's **Configure** button.
 | Start-over phrases | `start over, new conversation, reset conversation` | Saying exactly one of these starts a fresh Hermes conversation without asking Hermes. Clear it to turn this off |
 | New session after idle | 20 min | Start a fresh Hermes session when a conversation has had no activity for this long. `0` turns this off |
 | Memory session key | `homeassistant:assist` | Sent as `X-Hermes-Session-Key` to scope long-term memory. Clear it to turn this off |
-| Hand-off after | 15 s (max 29) | If Hermes hasn't started speaking by then, say "I'm working on that" and read the rest out on the voice device when it's ready. `0` waits instead |
+| Hand-off after | 15 s (max 29) | If Hermes hasn't started speaking by then, say "I'm working on that" and deliver the answer when it's ready. The working cue doesn't count as speaking. `0` waits instead |
 | Stream replies | on | Let the voice device start speaking as Hermes writes the reply. Turn off to wait for the whole answer |
+| Working cue | `One moment.` | Said when Hermes starts using a tool before it has said anything. Clear it to turn this off |
 | Maximum response time | 600 s | Give up on a Hermes request after this long |
 
 ### Room and music context
@@ -174,6 +179,29 @@ support starting a conversation get a plain announcement.
 Assist cancels a satellite's turn after about 30 seconds, which is why the hand-off can't be
 set higher than 29. If a turn gets cancelled anyway, the request keeps running and the
 rest of the answer is still announced, and the integration logs how long the turn lasted.
+
+### Working cue
+
+Hermes writes nothing while a tool runs, and with a model that thinks first it often goes
+straight to a tool without a word. In a streamed reply the integration then says the
+working cue itself, and passes Hermes's tool calls to Assist, which makes Assist start
+text-to-speech at once instead of waiting for the first 60 characters. If Hermes did write
+something before the tool ("Checking your email."), that sentence is spoken at that moment
+and the cue is skipped. This needs a text-to-speech engine that streams; others say only
+the answer.
+
+### Late answers on a phone
+
+A request spoken or typed in the Home Assistant app has no satellite to announce on. Its
+late answer is sent to that phone as a notification, and Android also reads it out with the
+phone's own text-to-speech, on the media volume. If the late answer is a question, the next
+request from that phone within ten minutes continues the same Hermes conversation.
+
+Only the app's own connection to Home Assistant is used: on Android, set **Settings →
+Companion app → your server → Persistent connection** to *Always* (or *On home network
+only*). A phone without that connection would get the answer through the cloud push service,
+so it gets a persistent notification in Home Assistant instead, and so does an answer the
+app doesn't confirm within ten seconds.
 
 ## Automations
 

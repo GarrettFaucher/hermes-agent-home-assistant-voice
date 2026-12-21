@@ -27,13 +27,21 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
     intent,
+    llm,
 )
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.ulid import ulid_now
 
 from . import HermesConfigEntry
-from .api import HermesAuthError, HermesClient, HermesConnectionError, HermesError, TextDelta
+from .api import (
+    HermesAuthError,
+    HermesClient,
+    HermesConnectionError,
+    HermesError,
+    ToolCall,
+)
 from .const import (
+    CONF_CUE,
     CONF_HANDOFF,
     CONF_MODEL,
     CONF_PROMPT,
@@ -42,6 +50,7 @@ from .const import (
     CONF_IDLE_RESET,
     CONF_SESSION_KEY,
     CONF_TIMEOUT,
+    DEFAULT_CUE,
     DEFAULT_HANDOFF,
     DEFAULT_IDLE_RESET,
     DEFAULT_PROMPT,
@@ -65,6 +74,9 @@ _MD_SYMBOLS = re.compile(r"(\*\*|__|\*|`+|^#+\s*|^\s*[-*+]\s+|^>\s*)", re.MULTIL
 _QUESTION_ENDINGS = ("?", ";", "？")
 # HA conversations remembered as linked to a different Hermes conversation.
 _MAX_LINKED = 64
+# How long after a late question was sent to a phone the next request from
+# that phone still counts as the answer to it.
+_PHONE_ANSWER_WINDOW = 600
 
 
 # Sentence ends and paragraph breaks in a streamed reply. A sentence counts as
@@ -135,6 +147,8 @@ class _ReplyStream:
         self._raw_len = 0
         self._spoken = 0
         self.error: HermesError | None = None
+        # The turn ended with the hand-off message while Hermes was working.
+        self.handed_off = False
         self.task: asyncio.Task[str] | None = None
 
     @property
@@ -147,9 +161,14 @@ class _ReplyStream:
         """Raw reply text the chat log has not received."""
         return "".join(self._parts)[self._spoken :]
 
-    async def next(self) -> tuple[str, Any]:
-        """Wait for the next event: a speakable sentence, the end, or an error."""
-        return await self._queue.get()
+    async def next(self, timeout: float | None = None) -> tuple[str, Any]:
+        """Wait for the next event: a sentence, a tool call, the end, or an error.
+
+        With a timeout, raises TimeoutError if nothing arrives in time.
+        """
+        if timeout is None or not self._queue.empty():
+            return await self._queue.get()
+        return await asyncio.wait_for(self._queue.get(), max(timeout, 0))
 
     def mark_spoken(self, raw_len: int) -> None:
         """Record that the chat log got the reply up to this raw position."""
@@ -158,10 +177,17 @@ class _ReplyStream:
     async def run(self) -> str:
         """Consume the whole stream; returns the full raw reply."""
         try:
-            async for delta in self._hermes.async_respond_stream(**self._kwargs):
-                self._parts.append(delta.text)
-                self._raw_len += len(delta.text)
-                if sentence := self._chunker.feed(delta.text):
+            async for event in self._hermes.async_respond_stream(**self._kwargs):
+                if isinstance(event, ToolCall):
+                    # Hermes writes nothing while a tool runs: what it wrote
+                    # before is spoken now, not when the tool is done.
+                    if sentence := self._chunker.flush():
+                        self._queue.put_nowait(("text", (sentence, self._raw_len)))
+                    self._queue.put_nowait(("tool", event))
+                    continue
+                self._parts.append(event.text)
+                self._raw_len += len(event.text)
+                if sentence := self._chunker.feed(event.text):
                     self._queue.put_nowait(
                         ("text", (sentence, self._raw_len - len(self._chunker.held)))
                     )
@@ -199,6 +225,11 @@ def _speakable(text: str) -> str:
     return re.sub(r"\n{2,}", "\n", text).strip()
 
 
+def _time_left(deadline: float | None) -> float | None:
+    """Seconds until a monotonic deadline; None when there is none."""
+    return None if deadline is None else deadline - time.monotonic()
+
+
 class HermesConversationEntity(
     conversation.ConversationEntity,
     conversation.AbstractConversationAgent,
@@ -218,6 +249,9 @@ class HermesConversationEntity(
         # Satellite entity_id -> (question it was asked, Hermes conversation
         # that asked it), for late answers delivered with start_conversation.
         self._follow_ups: dict[str, tuple[str, str]] = {}
+        # Phone device_id -> (Hermes conversation that asked it a late
+        # question, monotonic time it was sent).
+        self._phone_questions: dict[str, tuple[str, float]] = {}
         # HA conversation_id -> Hermes conversation name, when not the default.
         self._linked: OrderedDict[str, str] = OrderedDict()
         # Monotonic time of the last turn per Assist conversation.
@@ -405,6 +439,14 @@ class HermesConversationEntity(
             self._link(
                 conversation_id, f"homeassistant-{conversation_id}-{ulid_now()}"
             )
+        if user_input.device_id and (
+            asked := self._phone_questions.pop(user_input.device_id, None)
+        ):
+            # A phone cannot be made to listen: the answer to a late question
+            # comes as that phone's next request, in a new HA conversation.
+            hermes_conversation, asked_at = asked
+            if time.monotonic() - asked_at < _PHONE_ANSWER_WINDOW:
+                self._link(conversation_id, hermes_conversation)
         self._last_active[conversation_id] = time.monotonic()
         while len(self._last_active) > _MAX_LINKED:
             self._last_active.pop(next(iter(self._last_active)))
@@ -556,35 +598,42 @@ class HermesConversationEntity(
         stream.task = self.hass.async_create_background_task(
             stream.run(), name=f"{DOMAIN} stream {hermes_conversation}"
         )
+        handoff = float(options.get(CONF_HANDOFF, DEFAULT_HANDOFF))
+        deadline = turn_started + handoff if handoff else None
         try:
-            handoff = float(options.get(CONF_HANDOFF, DEFAULT_HANDOFF))
-            if handoff:
-                try:
-                    kind, payload = await asyncio.wait_for(stream.next(), handoff)
-                except TimeoutError:
-                    _LOGGER.info(
-                        "Hermes still working after %.0f s; handing off %s",
-                        handoff,
-                        hermes_conversation,
-                    )
-                    self._hand_off_stream(stream, user_input, hermes_conversation)
-                    return self._reply(user_input, chat_log, HANDOFF_MESSAGE)
-            else:
-                kind, payload = await stream.next()
+            try:
+                kind, payload = await stream.next(_time_left(deadline))
+            except TimeoutError:
+                _LOGGER.info(
+                    "Hermes still working after %.0f s; handing off %s",
+                    handoff,
+                    hermes_conversation,
+                )
+                self._hand_off_stream(stream, user_input, hermes_conversation)
+                return self._reply(user_input, chat_log, HANDOFF_MESSAGE)
             if kind == "error":
                 return self._error(user_input, chat_log, self._failure_message(payload))
-            if kind != "text":
+            if kind == "done":
                 # The stream ended before Hermes said anything.
                 return self._reply(user_input, chat_log, "")
             _LOGGER.debug(
-                "[timing] Hermes started speaking %s after %.2f s",
+                "[timing] Hermes %s %s after %.2f s",
+                "started speaking" if kind == "text" else "went to work",
                 hermes_conversation,
                 time.monotonic() - turn_started,
             )
             async for _content in chat_log.async_add_delta_content_stream(
-                user_input.agent_id, self._drain_stream(stream, kind, payload)
+                user_input.agent_id,
+                self._drain_stream(stream, kind, payload, deadline),
             ):
                 pass
+            if stream.handed_off:
+                _LOGGER.info(
+                    "Hermes still working after %.0f s; handing off %s",
+                    handoff,
+                    hermes_conversation,
+                )
+                self._hand_off_stream(stream, user_input, hermes_conversation)
         except asyncio.CancelledError:
             _LOGGER.warning(
                 "Assist cancelled the turn after %.1f s while Hermes was answering; "
@@ -604,23 +653,67 @@ class HermesConversationEntity(
         return result
 
     async def _drain_stream(
-        self, stream: _ReplyStream, kind: str, payload: Any
+        self, stream: _ReplyStream, kind: str, payload: Any, deadline: float | None
     ) -> AsyncIterator[conversation.AssistantContentDeltaDict]:
-        """Hand the reply's sentences to the chat log as deltas."""
+        """Hand the reply's sentences and tool calls to the chat log as deltas.
+
+        Assist starts text-to-speech at a tool call that follows some text, so
+        what was said before Hermes went to work is heard while it works. If
+        Hermes went to work without a word, the working cue is said for it.
+        The cue is not Hermes speaking: until Hermes' own first sentence the
+        hand-off deadline still ends the turn.
+        """
+        cue = _speakable(self.entry.options.get(CONF_CUE, DEFAULT_CUE))
+        # A tool ran since the current assistant message began: what Hermes
+        # writes next is a new message, so the turn's result is the answer
+        # without what was said before the work.
+        worked = False
         yield {"role": "assistant"}
         while True:
             if kind == "text":
+                if worked:
+                    yield {"role": "assistant"}
+                    worked = False
                 sentence, raw_len = payload
                 stream.mark_spoken(raw_len)
                 yield {"content": sentence}
+            elif kind == "tool":
+                if cue and not stream.spoken:
+                    yield {"content": f"{cue}\n\n"}
+                    cue = ""
+                worked = True
+                yield {
+                    "tool_calls": [
+                        llm.ToolInput(
+                            tool_name=payload.name,
+                            tool_args=payload.arguments,
+                            id=payload.call_id,
+                            external=True,
+                        )
+                    ]
+                }
             elif kind == "error":
                 # The reply stopped mid-sentence: end the turn with the
                 # spoken error instead of silence.
+                if worked:
+                    yield {"role": "assistant"}
                 yield {"content": self._failure_message(payload)}
                 return
             else:
+                if not stream.spoken:
+                    yield {
+                        "role": "assistant",
+                        "content": "Hermes didn't return an answer.",
+                    }
                 return
-            kind, payload = await stream.next()
+            try:
+                kind, payload = await stream.next(
+                    None if stream.spoken else _time_left(deadline)
+                )
+            except TimeoutError:
+                stream.handed_off = True
+                yield {"role": "assistant", "content": HANDOFF_MESSAGE}
+                return
 
     def _hand_off_stream(
         self,
@@ -657,9 +750,7 @@ class HermesConversationEntity(
                 )
         finally:
             self._background.discard(hermes_conversation)
-        await self._async_deliver(
-            user_input.satellite_id, message, hermes_conversation
-        )
+        await self._async_deliver(user_input, message, hermes_conversation)
 
     def _failure_message(self, err: HermesError) -> str:
         """Spoken text for a failed request; ask for a new key if it was rejected."""
@@ -698,22 +789,22 @@ class HermesConversationEntity(
             message = self._failure_message(err)
         finally:
             self._background.discard(hermes_conversation)
-        await self._async_deliver(
-            user_input.satellite_id, message, hermes_conversation
-        )
+        await self._async_deliver(user_input, message, hermes_conversation)
 
     async def _async_deliver(
         self,
-        satellite_id: str | None,
+        user_input: conversation.ConversationInput,
         message: str,
         hermes_conversation: str,
     ) -> None:
-        """Speak a late answer on the satellite that asked, else notify.
+        """Speak a late answer on the satellite or phone that asked, else notify.
 
         A question is delivered with start_conversation so the satellite
         listens for the answer, which then continues the same Hermes
-        conversation.
+        conversation. A phone cannot be made to listen: its next request
+        continues that conversation instead.
         """
+        satellite_id = user_input.satellite_id
         state = self.hass.states.get(satellite_id) if satellite_id else None
         features = state.attributes.get(ATTR_SUPPORTED_FEATURES, 0) if state else 0
 
@@ -754,7 +845,51 @@ class HermesConversationEntity(
                 _LOGGER.warning("Could not announce on %s: %s", satellite_id, err)
             else:
                 return
+        if user_input.device_id and self._push_to_phone(user_input.device_id, message):
+            if self._needs_follow_up(message):
+                self._phone_questions[user_input.device_id] = (
+                    hermes_conversation,
+                    time.monotonic(),
+                )
+            return
         persistent_notification.async_create(self.hass, message, title="Hermes Agent")
+
+    @callback
+    def _push_to_phone(self, device_id: str, message: str) -> bool:
+        """Send a late answer to the phone that asked; Android reads it out.
+
+        Only the Home Assistant app's own connection to this server is used
+        (its persistent connection setting). Without one the answer would
+        travel through the app vendor's cloud push service, so that phone is
+        left to the persistent notification, and so is an answer the app
+        does not confirm.
+        """
+        device = dr.async_get(self.hass).async_get(device_id)
+        channels = self.hass.data.get("mobile_app", {}).get("push_channel", {})
+        for entry_id in device.config_entries if device else ():
+            entry = self.hass.config_entries.async_get_entry(entry_id)
+            if entry is None or entry.domain != "mobile_app":
+                continue
+            if (channel := channels.get(entry.data.get("webhook_id"))) is None:
+                return False
+
+            async def unconfirmed(_data: dict[str, Any]) -> None:
+                persistent_notification.async_create(
+                    self.hass, message, title="Hermes Agent"
+                )
+
+            async def unspoken(_data: dict[str, Any]) -> None:
+                """The text notification's own fallback covers this answer."""
+
+            channel.async_send_notification(
+                {"message": message, "title": "Hermes Agent"}, unconfirmed
+            )
+            if entry.data.get("os_name") == "Android":
+                channel.async_send_notification(
+                    {"message": "TTS", "data": {"tts_text": message}}, unspoken
+                )
+            return True
+        return False
 
     @staticmethod
     def _reply(

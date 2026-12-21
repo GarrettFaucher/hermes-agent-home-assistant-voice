@@ -35,6 +35,15 @@ class TextDelta:
     text: str
 
 
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    """A tool Hermes started running; it writes nothing more until it is done."""
+
+    call_id: str
+    name: str
+    arguments: dict[str, Any]
+
+
 class HermesClient:
     """Talks to a Hermes Agent gateway's API server."""
 
@@ -170,10 +179,11 @@ class HermesClient:
         model: str | None,
         session_key: str | None,
         timeout: float,
-    ) -> AsyncIterator[TextDelta]:
+    ) -> AsyncIterator[TextDelta | ToolCall]:
         """Run one agent turn and yield the reply as Hermes writes it.
 
-        The same errors async_respond raises can arrive after some text was
+        Tool calls are yielded as they start, between the pieces of text. The
+        same errors async_respond raises can arrive after some text was
         already yielded. A gateway too old to stream answers with plain JSON,
         which arrives as a single delta.
         """
@@ -241,6 +251,9 @@ class HermesClient:
                             piece = frame.get("delta")
                             if isinstance(piece, str) and piece:
                                 yield TextDelta(piece)
+                        elif kind == "response.output_item.added":
+                            if call := _tool_call(frame.get("item")):
+                                yield call
                         elif kind == "response.failed":
                             raise HermesError(_failed_message(frame))
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
@@ -316,6 +329,20 @@ def _failed_message(frame: dict[str, Any]) -> str:
     if isinstance(error, dict):
         error = error.get("message")
     return str(error) if error else "The agent run failed."
+
+
+def _tool_call(item: Any) -> ToolCall | None:
+    """The tool call a new output item announces, if it is one."""
+    if not isinstance(item, dict) or item.get("type") != "function_call":
+        return None
+    name, call_id = item.get("name"), item.get("call_id")
+    if not isinstance(name, str) or not isinstance(call_id, str):
+        return None
+    try:
+        arguments = json.loads(item.get("arguments") or "{}")
+    except (TypeError, ValueError):
+        arguments = None
+    return ToolCall(call_id, name, arguments if isinstance(arguments, dict) else {})
 
 
 def _list(value: Any) -> list[Any]:

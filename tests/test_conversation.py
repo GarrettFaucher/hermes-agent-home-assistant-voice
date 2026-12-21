@@ -24,14 +24,16 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
+    chat_session,
     device_registry as dr,
     entity_registry as er,
 )
 from homeassistant.loader import async_get_integration
 
-from custom_components.hermes_conversation.api import HermesError, TextDelta
+from custom_components.hermes_conversation.api import HermesError, TextDelta, ToolCall
 from custom_components.hermes_conversation.const import (
     CONF_API_KEY,
+    CONF_CUE,
     CONF_HANDOFF,
     CONF_MODEL,
     CONF_PROMPT,
@@ -66,6 +68,7 @@ from .common import (
     posts,
     sse_delta,
     sse_frame,
+    sse_tool_call,
 )
 
 async def _converse(hass: HomeAssistant, text: str, **kwargs):
@@ -1117,3 +1120,275 @@ async def test_reply_stream_error_keeps_held_text() -> None:
     assert isinstance(payload, HermesError)
     assert await task == "Partial. Then "
     assert isinstance(stream.error, HermesError)
+
+
+# --- tool calls in a streamed reply ------------------------------------------
+
+
+def _assistant_messages(hass: HomeAssistant, conversation_id: str) -> list:
+    """The assistant messages a finished turn left in the chat log."""
+    with (
+        chat_session.async_get_chat_session(hass, conversation_id) as session,
+        conversation.async_get_chat_log(hass, session) as chat_log,
+    ):
+        return [c for c in chat_log.content if c.role == "assistant"]
+
+
+async def test_stream_tool_call_without_a_word_gets_the_working_cue(
+    hass: HomeAssistant, setup_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The cue and the tool call come first, so Assist speaks while Hermes works."""
+    aioclient_mock.post(
+        RESPONSES,
+        text=sse_frame("response.created")
+        + sse_tool_call("food_diary", date="today")
+        + sse_delta("\n\nYou have logged 344 calories.")
+        + sse_frame("response.completed"),
+        headers=SSE_HEADERS,
+    )
+
+    result = await _converse(hass, "how many calories today?")
+
+    # The cue is not part of the answer.
+    assert result.response.speech["plain"]["speech"] == "You have logged 344 calories.\n\n"
+    working, answer = _assistant_messages(hass, result.conversation_id)
+    assert working.content == "One moment.\n\n"
+    (call,) = working.tool_calls
+    assert (call.tool_name, call.tool_args, call.external) == (
+        "food_diary",
+        {"date": "today"},
+        True,
+    )
+    assert answer.content == "You have logged 344 calories.\n\n"
+    assert answer.tool_calls is None
+
+
+async def test_stream_hermes_own_words_before_a_tool_replace_the_cue(
+    hass: HomeAssistant, setup_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.post(
+        RESPONSES,
+        text=sse_frame("response.created")
+        + sse_delta("Checking your food log.")
+        + sse_tool_call("food_diary")
+        + sse_delta("\n\nYou have logged 344 calories.")
+        + sse_frame("response.completed"),
+        headers=SSE_HEADERS,
+    )
+
+    result = await _converse(hass, "how many calories today?")
+
+    working, answer = _assistant_messages(hass, result.conversation_id)
+    assert working.content == "Checking your food log.\n\n"
+    assert len(working.tool_calls) == 1
+    assert answer.content == "You have logged 344 calories.\n\n"
+
+
+async def test_stream_working_cue_can_be_turned_off(
+    hass: HomeAssistant, setup_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_entry, options={**setup_entry.options, CONF_CUE: ""}
+    )
+    await hass.async_block_till_done()
+    aioclient_mock.post(
+        RESPONSES,
+        text=sse_frame("response.created")
+        + sse_tool_call("food_diary")
+        + sse_delta("Done.")
+        + sse_frame("response.completed"),
+        headers=SSE_HEADERS,
+    )
+
+    result = await _converse(hass, "log a coffee")
+
+    working, answer = _assistant_messages(hass, result.conversation_id)
+    assert working.content is None
+    assert answer.content == "Done.\n\n"
+
+
+async def test_stream_tool_calls_without_an_answer_have_fallback(
+    hass: HomeAssistant, setup_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.post(
+        RESPONSES,
+        text=sse_frame("response.created")
+        + sse_tool_call("food_diary")
+        + sse_frame("response.completed"),
+        headers=SSE_HEADERS,
+    )
+    result = await _converse(hass, "log a coffee")
+    assert result.response.speech["plain"]["speech"] == "Hermes didn't return an answer."
+
+
+async def test_stream_still_working_after_the_cue_is_handed_off(
+    hass: HomeAssistant,
+    handoff_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    announce_calls,
+) -> None:
+    """The cue is not Hermes speaking: a slow tool still ends the turn in a hand-off."""
+    await hass.async_block_till_done()
+    gate = asyncio.Event()
+    head = sse_frame("response.created") + sse_tool_call("read_email")
+    tail = sse_delta("**3** unread emails.") + sse_frame("response.completed")
+
+    async def gated(method, url, data):
+        return GatedSSEResponse(method, url, head, gate, tail)
+
+    aioclient_mock.post(RESPONSES, side_effect=gated)
+
+    result = await _converse(hass, "how many unread emails?", satellite_id=SATELLITE)
+
+    assert result.response.speech["plain"]["speech"] == HANDOFF_MESSAGE
+    assert result.continue_conversation is False
+    assert announce_calls == []
+
+    gate.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [call.data["message"] for call in announce_calls] == ["3 unread emails."]
+
+
+async def test_reply_stream_speaks_held_text_when_a_tool_starts() -> None:
+    """A sentence with nothing after it is not held back until the tool is done."""
+    tool_running = asyncio.Event()
+
+    class WorkingHermes:
+        async def async_respond_stream(self, **kwargs):
+            yield TextDelta("Checking your food log.")
+            yield ToolCall("call_1", "food_diary", {})
+            await tool_running.wait()
+            yield TextDelta(" Done.")
+
+    stream = _ReplyStream(WorkingHermes(), "hi")
+    task = asyncio.create_task(stream.run())
+
+    kind, (sentence, raw_len) = await stream.next(1)
+    assert (kind, sentence) == ("text", "Checking your food log.\n\n")
+    stream.mark_spoken(raw_len)
+    kind, call = await stream.next(1)
+    assert (kind, call.name) == ("tool", "food_diary")
+    with pytest.raises(TimeoutError):
+        await stream.next(0)
+
+    tool_running.set()
+    kind, (sentence, raw_len) = await stream.next(1)
+    assert sentence == "Done.\n\n"
+    stream.mark_spoken(raw_len)
+    assert (await stream.next(1))[0] == "done"
+    assert await task == "Checking your food log. Done."
+    assert stream.remainder == ""
+
+
+# --- late answers on a phone --------------------------------------------------
+
+
+class FakePushChannel:
+    """The Home Assistant app's local push channel, as mobile_app keeps it."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+        self.fallbacks: list = []
+
+    def async_send_notification(self, data, fallback_send) -> None:
+        self.sent.append(data)
+        self.fallbacks.append(fallback_send)
+
+
+@pytest.fixture
+def phone(hass: HomeAssistant):
+    """An Android phone registered with the mobile_app integration."""
+    app = MockConfigEntry(
+        domain="mobile_app",
+        title="Pixel",
+        data={"webhook_id": "hook", "os_name": "Android", "device_name": "Pixel"},
+    )
+    app.add_to_hass(hass)
+    return dr.async_get(hass).async_get_or_create(
+        config_entry_id=app.entry_id, identifiers={("mobile_app", "pixel")}, name="Pixel"
+    )
+
+
+@pytest.fixture
+def local_push(hass: HomeAssistant) -> FakePushChannel:
+    channel = FakePushChannel()
+    hass.data["mobile_app"] = {"push_channel": {"hook": channel}}
+    return channel
+
+
+async def _hand_off_on_phone(hass, aioclient_mock, phone, answer: str) -> dict:
+    """Run a slow request from the phone whose late answer is `answer`; return its POST body."""
+    await hass.async_block_till_done()
+    slow = SlowHermes(answer)
+    aioclient_mock.post(RESPONSES, side_effect=slow)
+    result = await _converse(hass, "check my email", device_id=phone.id)
+    assert result.response.speech["plain"]["speech"] == HANDOFF_MESSAGE
+    slow.release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    body = posts(aioclient_mock)[0][2]
+    aioclient_mock.clear_requests()
+    return body
+
+
+async def test_late_answer_is_pushed_to_the_phone_and_read_out(
+    hass: HomeAssistant,
+    handoff_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    phone,
+    local_push: FakePushChannel,
+) -> None:
+    with patch(
+        "custom_components.hermes_conversation.conversation."
+        "persistent_notification.async_create"
+    ) as notify:
+        await _hand_off_on_phone(hass, aioclient_mock, phone, "**3** unread emails.")
+
+        assert local_push.sent == [
+            {"message": "3 unread emails.", "title": "Hermes Agent"},
+            {"message": "TTS", "data": {"tts_text": "3 unread emails."}},
+        ]
+        notify.assert_not_called()
+
+        # The app never confirmed the text: the answer stays in Home Assistant
+        # instead of going out through cloud push.
+        for fallback in local_push.fallbacks:
+            await fallback({})
+        notify.assert_called_once_with(hass, "3 unread emails.", title="Hermes Agent")
+
+
+async def test_phone_without_local_push_gets_a_persistent_notification(
+    hass: HomeAssistant,
+    handoff_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    phone,
+) -> None:
+    with patch(
+        "custom_components.hermes_conversation.conversation."
+        "persistent_notification.async_create"
+    ) as notify:
+        await _hand_off_on_phone(hass, aioclient_mock, phone, "Done.")
+    notify.assert_called_once_with(hass, "Done.", title="Hermes Agent")
+
+
+async def test_late_question_on_a_phone_is_answered_by_its_next_request(
+    hass: HomeAssistant,
+    handoff_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    phone,
+    local_push: FakePushChannel,
+) -> None:
+    first = await _hand_off_on_phone(
+        hass, aioclient_mock, phone, "Log the regular one, with caffeine?"
+    )
+
+    # The answer comes from the phone in a new HA conversation.
+    aioclient_mock.post(RESPONSES, json=hermes_response("Logged."))
+    await _converse(hass, "yes", device_id=phone.id)
+    assert posts(aioclient_mock)[0][2]["conversation"] == first["conversation"]
+
+    # A later, unrelated request from that phone starts fresh again.
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(RESPONSES, json=hermes_response("Four."))
+    await _converse(hass, "what is two plus two?", device_id=phone.id)
+    assert posts(aioclient_mock)[0][2]["conversation"] != first["conversation"]
