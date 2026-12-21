@@ -28,6 +28,8 @@ Hermes can also control Home Assistant, so "turn off the kitchen lights" still w
   this), the speaker says "I'm working on that" and reads out the answer when it's ready.
   Asked from the Home Assistant app on a phone, the late answer is sent to that phone and
   read out there.
+- You can talk for up to two minutes and pause to think. Assist by itself stops listening
+  after 15 seconds, even mid-sentence.
 - Saying "start over" begins a fresh Hermes conversation.
 - Voice requests can share Hermes's long-term memory with your other chats, or be kept
   separate.
@@ -144,6 +146,8 @@ These are under the integration's **Configure** button.
 | Stream replies | on | Let the voice device start speaking as Hermes writes the reply. Turn off to wait for the whole answer |
 | Working cue | `One moment.` | Said when Hermes starts using a tool before it has said anything. Clear it to turn this off |
 | Longest silence while working | `0` (the hand-off time) | Once something has been said, hand off when Hermes stays silent this long while a tool runs. Set it below your player's audio timeout |
+| Longest spoken request | 120 s | How long Assist listens once you're talking (its own limit: 15 s from the microphone opening). `0` keeps Assist's |
+| Pause that ends a request | 1.5 s | How long a silence means you're done (Assist's own: 0.7 s). Every reply starts that much later. `0` keeps Assist's |
 | Maximum response time | 600 s | Give up on a Hermes request after this long |
 
 ### Room and music context
@@ -198,6 +202,14 @@ everything said so far: the Home Assistant Android app does that after 30 second
 ends the turn with the hand-off message before that happens. Left at 0 it is the hand-off
 time, which is enough for that app as long as the hand-off time stays below 30 s; set it
 lower for a player that gives up sooner.
+
+### Long spoken requests
+
+Assist has no setting for how long it listens, so the integration adjusts it while loaded,
+for every Assist pipeline. If you don't start talking, listening still ends after 15
+seconds. With a TV or other voices in the room Assist may not hear you stop: tap the
+microphone in the phone app to send what you've said. A voice device whose "Finished
+speaking detection" isn't on its default keeps its own pause.
 
 ### Late answers on a phone
 

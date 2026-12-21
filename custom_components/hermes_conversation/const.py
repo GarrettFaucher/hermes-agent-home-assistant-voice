@@ -16,6 +16,8 @@ CONF_RESET_PHRASES = "reset_phrases"
 CONF_IDLE_RESET = "idle_reset_minutes"
 CONF_CUE = "working_cue"
 CONF_SILENCE = "working_silence"
+CONF_LISTEN_MAX = "listen_max"
+CONF_LISTEN_PAUSE = "listen_pause"
 
 DEFAULT_TIMEOUT = 600
 DEFAULT_HANDOFF = 15
@@ -26,6 +28,8 @@ DEFAULT_SESSION_KEY = "homeassistant:assist"
 DEFAULT_RESET_PHRASES = "start over, new conversation, reset conversation"
 DEFAULT_CUE = "One moment."
 DEFAULT_SILENCE = 0  # 0: the hand-off time
+DEFAULT_LISTEN_MAX = 120
+DEFAULT_LISTEN_PAUSE = 1.5
 DEFAULT_PROMPT = (
     "You are answering through a smart speaker via Home Assistant Assist. "
     "Your reply will be read aloud by text-to-speech, so answer in one to "

@@ -52,6 +52,8 @@
           "stream": "Stream replies",
           "working_cue": "Working cue",
           "working_silence": "Longest silence while working",
+          "listen_max": "Longest spoken request",
+          "listen_pause": "Pause that ends a request",
           "reset_phrases": "Start-over phrases",
           "idle_reset_minutes": "New session after idle"
         },
@@ -64,6 +66,8 @@
           "stream": "Let the voice device start speaking as Hermes writes the reply. Text-to-speech engines that stream (Wyoming Piper does) speak sentence by sentence; others read the full reply as before.",
           "working_cue": "Said when Hermes starts using a tool before it has said anything, so a slow answer doesn't begin with silence. Needs streamed replies and a text-to-speech engine that streams. Leave empty to turn this off.",
           "working_silence": "Once something has been said, end the turn with the hand-off message when Hermes stays silent this long while a tool runs. A player that gets no audio for longer than its timeout plays everything again from the start (the Android app before 2026.12.2: 30 s), so stay below that. 0 uses the hand-off time.",
+          "listen_max": "Assist normally stops listening 15 seconds after the microphone opens, even mid-sentence. Once you are talking, it now listens this long. Applies to every Assist pipeline. 0 keeps Assist's own limit.",
+          "listen_pause": "How long you must be silent before Assist takes the request as finished (Assist's own: 0.7 s). Longer leaves room to think, but every reply starts that much later. Voice devices with their own setting for this keep it. 0 keeps Assist's own limit.",
           "reset_phrases": "Comma-separated phrases that start a fresh Hermes conversation without asking Hermes, e.g. \"start over\". Leave empty to turn this off.",
           "idle_reset_minutes": "Start a fresh Hermes session when a conversation has had no activity for this many minutes. 0 turns this off."
         }

@@ -16,16 +16,21 @@ from .api import HermesAuthError, HermesClient, HermesConnectionError
 from .const import (
     CONF_API_KEY,
     CONF_HANDOFF,
+    CONF_LISTEN_MAX,
+    CONF_LISTEN_PAUSE,
     CONF_PROMPT,
     CONF_TIMEOUT,
     CONF_URL,
     DEFAULT_HANDOFF,
+    DEFAULT_LISTEN_MAX,
+    DEFAULT_LISTEN_PAUSE,
     DEFAULT_PROMPT,
     DEFAULT_PROMPT_1_2,
     DEFAULT_TIMEOUT,
     DOMAIN,
 )
 from .coordinator import HermesHealthCoordinator
+from .listening import async_restore_limits, async_set_limits
 from .services import async_setup_services
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.CONVERSATION, Platform.SENSOR]
@@ -69,6 +74,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HermesConfigEntry) -> bo
     await coordinator.async_refresh()
     entry.runtime_data = HermesData(client, coordinator)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    async_set_limits(
+        entry.options.get(CONF_LISTEN_MAX, DEFAULT_LISTEN_MAX),
+        entry.options.get(CONF_LISTEN_PAUSE, DEFAULT_LISTEN_PAUSE),
+    )
     return True
 
 
@@ -95,4 +104,6 @@ async def async_migrate_entry(hass: HomeAssistant, entry: HermesConfigEntry) -> 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HermesConfigEntry) -> bool:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        async_restore_limits()
+    return unloaded

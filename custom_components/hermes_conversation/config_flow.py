@@ -30,6 +30,8 @@ from .const import (
     CONF_CUE,
     CONF_API_KEY,
     CONF_HANDOFF,
+    CONF_LISTEN_MAX,
+    CONF_LISTEN_PAUSE,
     CONF_MODEL,
     CONF_PROMPT,
     CONF_RESET_PHRASES,
@@ -41,6 +43,8 @@ from .const import (
     CONF_URL,
     DEFAULT_CUE,
     DEFAULT_HANDOFF,
+    DEFAULT_LISTEN_MAX,
+    DEFAULT_LISTEN_PAUSE,
     DEFAULT_PROMPT,
     DEFAULT_RESET_PHRASES,
     DEFAULT_STREAM,
@@ -284,6 +288,31 @@ class HermesOptionsFlow(OptionsFlowWithReload):
                         min=0,
                         max=MAX_HANDOFF,
                         step=1,
+                        unit_of_measurement="s",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_LISTEN_MAX,
+                    default=options.get(CONF_LISTEN_MAX, DEFAULT_LISTEN_MAX),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0,
+                        # The whole pipeline run is limited to 300 s.
+                        max=240,
+                        step=5,
+                        unit_of_measurement="s",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_LISTEN_PAUSE,
+                    default=options.get(CONF_LISTEN_PAUSE, DEFAULT_LISTEN_PAUSE),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0,
+                        max=5,
+                        step=0.1,
                         unit_of_measurement="s",
                         mode=NumberSelectorMode.BOX,
                     )
