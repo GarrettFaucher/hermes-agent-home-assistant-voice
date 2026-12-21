@@ -193,9 +193,11 @@ the answer.
 
 Once something has been said, the audio stream is open while Hermes works. A player that
 gets no audio for longer than its read timeout fetches the stream again and repeats
-everything said so far: the Home Assistant Android app before 2026.12 does that after 8
-seconds. **Longest silence while working** ends the turn with the hand-off message before
-that happens (6 s for that app); left at 0 it is the hand-off time.
+everything said so far: the Home Assistant Android app does that after 30 seconds (from
+2026.12.2 on it waits as long as the pipeline allows). **Longest silence while working**
+ends the turn with the hand-off message before that happens. Left at 0 it is the hand-off
+time, which is enough for that app as long as the hand-off time stays below 30 s; set it
+lower for a player that gives up sooner.
 
 ### Late answers on a phone
 

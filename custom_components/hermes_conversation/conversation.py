@@ -676,7 +676,7 @@ class HermesConversationEntity(
 
         From then on the audio stream is open, and a player that gets no audio
         for longer than its read timeout fetches it again and plays everything
-        said so far once more (the Android app before 2026.12 waits 8 s). So
+        said so far once more (the Android app before 2026.12.2 waits 30 s). So
         while Hermes works, silence is bounded: nothing new within the allowed
         silence after the last sentence ends the turn with the hand-off
         message, and the rest of the answer is delivered later.
