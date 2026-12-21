@@ -260,7 +260,7 @@ async def test_converse_speaks_final_message(
     assert result.response.response_type.value == "action_done"
     assert (
         result.response.speech["plain"]["speech"]
-        == "Done. The kitchen lights are off.\n\n"
+        == "Done. The kitchen lights are off.\n\n "
     )
     assert result.continue_conversation is False
 
@@ -491,7 +491,7 @@ async def test_request_during_handoff_uses_fresh_hermes_conversation(
     second = await _converse(
         hass, "turn on the lights", conversation_id=first.conversation_id
     )
-    assert second.response.speech["plain"]["speech"] == "Lights on.\n\n"
+    assert second.response.speech["plain"]["speech"] == "Lights on.\n\n "
 
     name = posts(aioclient_mock)[0][2]["conversation"]
     assert name.startswith(f"homeassistant-{first.conversation_id}-")
@@ -514,7 +514,7 @@ async def test_handoff_disabled_waits(
     await asyncio.sleep(0.1)
     assert not task.done()
     slow.release.set()
-    assert (await task).response.speech["plain"]["speech"] == "Finally.\n\n"
+    assert (await task).response.speech["plain"]["speech"] == "Finally.\n\n "
 
 
 async def test_migrate_1_1_raises_old_timeout(
@@ -925,7 +925,7 @@ async def test_streamed_reply_is_spoken_sentence_by_sentence(
 
     assert (
         result.response.speech["plain"]["speech"]
-        == "Done. The lights are off.\n\nAll set.\n\n"
+        == "Done. The lights are off.\n\n All set.\n\n "
     )
     assert result.continue_conversation is False
 
@@ -1014,7 +1014,7 @@ async def test_stream_failed_mid_reply_ends_with_spoken_error(
     result = await _converse(hass, "tell me a story")
     assert (
         result.response.speech["plain"]["speech"]
-        == "First sentence.\n\nSorry, Hermes had a problem."
+        == "First sentence.\n\n Sorry, Hermes had a problem."
     )
 
 
@@ -1053,15 +1053,15 @@ async def test_stream_option_off_waits_for_the_whole_reply(
 def test_chunker_hands_on_whole_clean_sentences() -> None:
     chunker = _SentenceChunker()
     assert chunker.feed("**Hello** there, ") == ""
-    assert chunker.feed("world.\n") == "Hello there, world.\n\n"
+    assert chunker.feed("world.\n") == "Hello there, world.\n\n "
     assert chunker.feed("How are you?") == ""
-    assert chunker.flush() == "How are you?\n\n"
+    assert chunker.flush() == "How are you?\n\n "
 
 
 def test_chunker_holds_text_inside_an_open_code_fence() -> None:
     chunker = _SentenceChunker()
     # A sentence before the fence is handed on at once.
-    assert chunker.feed("Done. ```py\nprint(1). ") == "Done.\n\n"
+    assert chunker.feed("Done. ```py\nprint(1). ") == "Done.\n\n "
     # While the fence is open nothing new is spoken, mid-sentence or not.
     assert chunker.feed("more text. ") == ""
     # Closing the fence releases its text as one cleaned piece.
@@ -1080,13 +1080,13 @@ async def test_reply_stream_remainder_tracks_spoken_text() -> None:
 
     kind, (sentence, raw_len) = await stream.next()
     assert kind == "text"
-    assert sentence == "First sentence.\n\n"
+    assert sentence == "First sentence.\n\n "
     stream.mark_spoken(raw_len)
     assert stream.remainder == "Second sentence. Third one."
 
     kind, (sentence, raw_len) = await stream.next()
     assert kind == "text"
-    assert sentence == "Second sentence.\n\n"
+    assert sentence == "Second sentence.\n\n "
     stream.mark_spoken(raw_len)
     assert stream.remainder == "Third one."
 
@@ -1111,10 +1111,10 @@ async def test_reply_stream_error_keeps_held_text() -> None:
 
     kind, (sentence, _) = await stream.next()
     assert kind == "text"
-    assert sentence == "Partial.\n\n"
+    assert sentence == "Partial.\n\n "
     kind, (sentence, _) = await stream.next()
     assert kind == "text"
-    assert sentence == "Then\n\n"
+    assert sentence == "Then\n\n "
     kind, payload = await stream.next()
     assert kind == "error"
     assert isinstance(payload, HermesError)
@@ -1150,16 +1150,16 @@ async def test_stream_tool_call_without_a_word_gets_the_working_cue(
     result = await _converse(hass, "how many calories today?")
 
     # The cue is not part of the answer.
-    assert result.response.speech["plain"]["speech"] == "You have logged 344 calories.\n\n"
+    assert result.response.speech["plain"]["speech"] == "You have logged 344 calories.\n\n "
     working, answer = _assistant_messages(hass, result.conversation_id)
-    assert working.content == "One moment.\n\n"
+    assert working.content == "One moment.\n\n "
     (call,) = working.tool_calls
     assert (call.tool_name, call.tool_args, call.external) == (
         "food_diary",
         {"date": "today"},
         True,
     )
-    assert answer.content == "You have logged 344 calories.\n\n"
+    assert answer.content == "You have logged 344 calories.\n\n "
     assert answer.tool_calls is None
 
 
@@ -1179,9 +1179,9 @@ async def test_stream_hermes_own_words_before_a_tool_replace_the_cue(
     result = await _converse(hass, "how many calories today?")
 
     working, answer = _assistant_messages(hass, result.conversation_id)
-    assert working.content == "Checking your food log.\n\n"
+    assert working.content == "Checking your food log.\n\n "
     assert len(working.tool_calls) == 1
-    assert answer.content == "You have logged 344 calories.\n\n"
+    assert answer.content == "You have logged 344 calories.\n\n "
 
 
 async def test_stream_working_cue_can_be_turned_off(
@@ -1204,7 +1204,7 @@ async def test_stream_working_cue_can_be_turned_off(
 
     working, answer = _assistant_messages(hass, result.conversation_id)
     assert working.content is None
-    assert answer.content == "Done.\n\n"
+    assert answer.content == "Done.\n\n "
 
 
 async def test_stream_tool_calls_without_an_answer_have_fallback(
@@ -1265,7 +1265,7 @@ async def test_reply_stream_speaks_held_text_when_a_tool_starts() -> None:
     task = asyncio.create_task(stream.run())
 
     kind, (sentence, raw_len) = await stream.next(1)
-    assert (kind, sentence) == ("text", "Checking your food log.\n\n")
+    assert (kind, sentence) == ("text", "Checking your food log.\n\n ")
     stream.mark_spoken(raw_len)
     kind, call = await stream.next(1)
     assert (kind, call.name) == ("tool", "food_diary")
@@ -1274,7 +1274,7 @@ async def test_reply_stream_speaks_held_text_when_a_tool_starts() -> None:
 
     tool_running.set()
     kind, (sentence, raw_len) = await stream.next(1)
-    assert sentence == "Done.\n\n"
+    assert sentence == "Done.\n\n "
     stream.mark_spoken(raw_len)
     assert (await stream.next(1))[0] == "done"
     assert await task == "Checking your food log. Done."

@@ -84,16 +84,20 @@ _PHONE_ANSWER_WINDOW = 600
 # line ends the last sentence of a paragraph.
 _SENTENCE_END = re.compile(r"[.!?](?=\s)|\n\s*\n")
 _CODE_FENCE = "```"
+# What ends every sentence handed to text-to-speech. Streaming engines speak a
+# sentence once they see it is finished: Wyoming Piper at a blank line,
+# wyoming_openai only when something follows the blank line, which is the space.
+_SENTENCE_BREAK = "\n\n "
 
 
 class _SentenceChunker:
     """Hand streamed reply text to TTS in whole, cleaned sentences.
 
-    Streaming TTS (Wyoming Piper) finishes a sentence when the next one starts
-    or at a blank line, so every piece ends with a blank line; without it each
-    sentence waits for the next and speech runs behind the text. Markdown is
-    stripped per sentence. Text inside an open code fence is held back until
-    the fence closes.
+    Streaming TTS finishes a sentence when the next one starts, so every piece
+    ends in a sentence break (see _SENTENCE_BREAK); without it each sentence
+    waits for the next and speech runs behind the text. Markdown is stripped
+    per sentence. Text inside an open code fence is held back until the fence
+    closes.
     """
 
     def __init__(self) -> None:
@@ -127,7 +131,7 @@ class _SentenceChunker:
     @staticmethod
     def _finish(text: str) -> str:
         cleaned = _speakable(text)
-        return f"{cleaned}\n\n" if cleaned else ""
+        return f"{cleaned}{_SENTENCE_BREAK}" if cleaned else ""
 
 
 class _ReplyStream:
@@ -679,7 +683,7 @@ class HermesConversationEntity(
                 yield {"content": sentence}
             elif kind == "tool":
                 if cue and not stream.spoken:
-                    yield {"content": f"{cue}\n\n"}
+                    yield {"content": f"{cue}{_SENTENCE_BREAK}"}
                     cue = ""
                 worked = True
                 yield {
