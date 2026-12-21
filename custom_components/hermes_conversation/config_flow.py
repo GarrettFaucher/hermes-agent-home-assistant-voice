@@ -36,6 +36,7 @@ from .const import (
     CONF_STREAM,
     CONF_IDLE_RESET,
     CONF_SESSION_KEY,
+    CONF_SILENCE,
     CONF_TIMEOUT,
     CONF_URL,
     DEFAULT_CUE,
@@ -44,6 +45,7 @@ from .const import (
     DEFAULT_RESET_PHRASES,
     DEFAULT_STREAM,
     DEFAULT_IDLE_RESET,
+    DEFAULT_SILENCE,
     DEFAULT_SESSION_KEY,
     DEFAULT_TIMEOUT,
     DOMAIN,
@@ -274,6 +276,18 @@ class HermesOptionsFlow(OptionsFlowWithReload):
                         "suggested_value": options.get(CONF_CUE, DEFAULT_CUE)
                     },
                 ): TextSelector(),
+                vol.Required(
+                    CONF_SILENCE,
+                    default=options.get(CONF_SILENCE, DEFAULT_SILENCE),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0,
+                        max=MAX_HANDOFF,
+                        step=1,
+                        unit_of_measurement="s",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
                 vol.Required(
                     CONF_TIMEOUT,
                     default=options.get(CONF_TIMEOUT, DEFAULT_TIMEOUT),

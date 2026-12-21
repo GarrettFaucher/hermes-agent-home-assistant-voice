@@ -49,12 +49,14 @@ from .const import (
     CONF_STREAM,
     CONF_IDLE_RESET,
     CONF_SESSION_KEY,
+    CONF_SILENCE,
     CONF_TIMEOUT,
     DEFAULT_CUE,
     DEFAULT_HANDOFF,
     DEFAULT_IDLE_RESET,
     DEFAULT_PROMPT,
     DEFAULT_RESET_PHRASES,
+    DEFAULT_SILENCE,
     DEFAULT_STREAM,
     DEFAULT_TIMEOUT,
     DOMAIN,
@@ -604,6 +606,8 @@ class HermesConversationEntity(
         )
         handoff = float(options.get(CONF_HANDOFF, DEFAULT_HANDOFF))
         deadline = turn_started + handoff if handoff else None
+        # Once something was said, how long Hermes may work without a word.
+        silence = float(options.get(CONF_SILENCE, DEFAULT_SILENCE)) or handoff
         try:
             try:
                 kind, payload = await stream.next(_time_left(deadline))
@@ -628,13 +632,13 @@ class HermesConversationEntity(
             )
             async for _content in chat_log.async_add_delta_content_stream(
                 user_input.agent_id,
-                self._drain_stream(stream, kind, payload, handoff, deadline),
+                self._drain_stream(stream, kind, payload, silence, deadline),
             ):
                 pass
             if stream.handed_off:
                 _LOGGER.info(
-                    "Hermes still working after %.0f s; handing off %s",
-                    handoff,
+                    "Hermes still working, nothing new to say for %.0f s; handing off %s",
+                    silence if stream.spoken else handoff,
                     hermes_conversation,
                 )
                 self._hand_off_stream(stream, user_input, hermes_conversation)
@@ -661,7 +665,7 @@ class HermesConversationEntity(
         stream: _ReplyStream,
         kind: str,
         payload: Any,
-        handoff: float,
+        silence: float,
         deadline: float | None,
     ) -> AsyncIterator[conversation.AssistantContentDeltaDict]:
         """Hand the reply's sentences and tool calls to the chat log as deltas.
@@ -673,8 +677,8 @@ class HermesConversationEntity(
         From then on the audio stream is open, and a player that gets no audio
         for longer than its read timeout fetches it again and plays everything
         said so far once more (the Android app before 2026.12 waits 8 s). So
-        while Hermes works, silence is bounded: nothing new within the
-        hand-off time of the last sentence ends the turn with the hand-off
+        while Hermes works, silence is bounded: nothing new within the allowed
+        silence after the last sentence ends the turn with the hand-off
         message, and the rest of the answer is delivered later.
         """
         cue = _speakable(self.entry.options.get(CONF_CUE, DEFAULT_CUE))
@@ -691,14 +695,14 @@ class HermesConversationEntity(
                 sentence, raw_len = payload
                 stream.mark_spoken(raw_len)
                 yield {"content": sentence}
-                if handoff:
-                    deadline = time.monotonic() + handoff
+                if silence:
+                    deadline = time.monotonic() + silence
             elif kind == "tool":
                 if cue and not stream.spoken:
                     yield {"content": f"{cue}{_SENTENCE_BREAK}"}
                     cue = ""
-                    if handoff:
-                        deadline = time.monotonic() + handoff
+                    if silence:
+                        deadline = time.monotonic() + silence
                 worked = True
                 yield {
                     "tool_calls": [

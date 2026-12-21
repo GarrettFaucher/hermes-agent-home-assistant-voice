@@ -40,6 +40,7 @@ from custom_components.hermes_conversation.const import (
     CONF_RESET_PHRASES,
     CONF_STREAM,
     CONF_SESSION_KEY,
+    CONF_SILENCE,
     CONF_TIMEOUT,
     CONF_URL,
     DEFAULT_HANDOFF,
@@ -1252,15 +1253,20 @@ async def test_stream_still_working_after_the_cue_is_handed_off(
 
 async def test_stream_silence_after_hermes_own_words_is_handed_off(
     hass: HomeAssistant,
-    handoff_entry: MockConfigEntry,
+    setup_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     announce_calls,
 ) -> None:
     """A player re-fetches a stalled audio stream and repeats what was said.
 
-    So a tool that runs past the hand-off time ends the turn even after Hermes
-    said something itself, and only what was not said is delivered later.
+    So a tool that runs past the allowed silence ends the turn even after
+    Hermes said something itself, well before the hand-off time, and only
+    what was not said is delivered later.
     """
+    hass.config_entries.async_update_entry(
+        setup_entry,
+        options={**setup_entry.options, CONF_HANDOFF: 10, CONF_SILENCE: 0.05},
+    )
     await hass.async_block_till_done()
     gate = asyncio.Event()
     head = (
