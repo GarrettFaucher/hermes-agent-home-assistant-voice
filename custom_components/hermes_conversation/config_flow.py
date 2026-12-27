@@ -20,6 +20,9 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -27,6 +30,7 @@ from homeassistant.helpers.selector import (
 
 from .api import HermesAuthError, HermesClient, HermesConnectionError
 from .const import (
+    CONF_ALLOWED_USERS,
     CONF_CUE,
     CONF_API_KEY,
     CONF_HANDOFF,
@@ -217,8 +221,29 @@ class HermesOptionsFlow(OptionsFlowWithReload):
             return self.async_create_entry(data=user_input)
 
         options = self.config_entry.options
+        allowed = options.get(CONF_ALLOWED_USERS, [])
+        people = {
+            user.id: user.name or user.id
+            for user in await self.hass.auth.async_get_users()
+            if not user.system_generated
+        }
+        # Keep listing a deleted user: dropping the last one would quietly turn
+        # "nobody" into "everyone".
+        people |= {uid: f"Removed user {uid}" for uid in allowed if uid not in people}
         schema = vol.Schema(
             {
+                vol.Optional(
+                    CONF_ALLOWED_USERS,
+                    description={"suggested_value": allowed},
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[
+                            SelectOptionDict(value=uid, label=name)
+                            for uid, name in people.items()
+                        ],
+                        multiple=True,
+                    )
+                ),
                 vol.Optional(
                     CONF_PROMPT,
                     description={

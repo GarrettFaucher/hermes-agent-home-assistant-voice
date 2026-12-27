@@ -14,10 +14,15 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util.ulid import ulid_now
 
+from .access import is_allowed
 from .api import HermesAuthError, HermesError
 from .const import (
     ATTR_CONFIG_ENTRY_ID,
@@ -56,6 +61,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
         never hands off, so a slow agent turn still returns its answer.
         """
         entry = _get_entry(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
+        # No user: an automation, which only an administrator can create.
+        if call.context.user_id and not is_allowed(entry, call.context.user_id):
+            raise Unauthorized(context=call.context)
         options = entry.options
         conversation = (
             call.data.get(ATTR_CONVERSATION) or f"homeassistant-ask-{ulid_now()}"

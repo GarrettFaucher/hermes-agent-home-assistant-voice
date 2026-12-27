@@ -18,6 +18,7 @@ CONF_CUE = "working_cue"
 CONF_SILENCE = "working_silence"
 CONF_LISTEN_MAX = "listen_max"
 CONF_LISTEN_PAUSE = "listen_pause"
+CONF_ALLOWED_USERS = "allowed_users"  # empty: everyone
 
 DEFAULT_TIMEOUT = 600
 DEFAULT_HANDOFF = 15
@@ -60,3 +61,4 @@ ATTR_INSTRUCTIONS = "instructions"
 
 HANDOFF_MESSAGE = "I'm working on that. I'll let you know when it's done."
 RESET_MESSAGE = "Okay, starting a new conversation."
+NOT_ALLOWED_MESSAGE = "Sorry, I can't do that. Hermes isn't set up for you."

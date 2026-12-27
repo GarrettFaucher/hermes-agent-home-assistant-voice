@@ -44,6 +44,7 @@
       "init": {
         "title": "Hermes voice options",
         "data": {
+          "allowed_users": "People who may use Hermes",
           "prompt": "Voice instructions",
           "model": "Model override",
           "session_key": "Memory session key",
@@ -58,6 +59,7 @@
           "idle_reset_minutes": "New session after idle"
         },
         "data_description": {
+          "allowed_users": "Everyone else is refused, in Assist and in the Ask Hermes action. Voice devices nobody is signed in to are refused too; automations can still use the action. Leave empty to let every user in.",
           "prompt": "Sent to Hermes as per-request instructions. Keep it asking for short, spoken answers.",
           "model": "Leave empty to use the gateway's default model.",
           "session_key": "Sent as X-Hermes-Session-Key to scope long-term memory. Leave empty to turn it off.",

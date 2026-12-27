@@ -137,6 +137,7 @@ These are under the integration's **Configure** button.
 
 | Option | Default | What it does |
 |---|---|---|
+| People who may use Hermes | *(empty: everyone)* | Only these Home Assistant users get through, in Assist and in the `ask` action. Hermes can't tell users apart, so set this if you share Home Assistant. Voice devices nobody is signed in to are refused too; automations can still use `ask` |
 | Voice instructions | short, spoken, no markdown | Sent to Hermes as `instructions` on every turn |
 | Model override | *(empty)* | Use a specific model instead of the gateway's default |
 | Start-over phrases | `start over, new conversation, reset conversation` | Saying exactly one of these starts a fresh Hermes conversation without asking Hermes. Clear it to turn this off |

@@ -33,6 +33,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.ulid import ulid_now
 
 from . import HermesConfigEntry
+from .access import is_allowed
 from .api import (
     HermesAuthError,
     HermesClient,
@@ -61,6 +62,7 @@ from .const import (
     DEFAULT_TIMEOUT,
     DOMAIN,
     HANDOFF_MESSAGE,
+    NOT_ALLOWED_MESSAGE,
     RESET_MESSAGE,
 )
 from .entity import hermes_device_info
@@ -482,6 +484,17 @@ class HermesConversationEntity(
         answered within the hand-off window, tell the user it is working, keep
         the request running, and announce the answer on the satellite later.
         """
+        # Any signed-in user can pick this agent, whatever their default
+        # assistant is, and Hermes can't tell them apart. A shared voice device
+        # has no user, so it is refused too.
+        if not is_allowed(self.entry, user_input.context.user_id):
+            _LOGGER.info(
+                "Refused a request from user %s, who is not on the list of people "
+                "who may use Hermes",
+                user_input.context.user_id,
+            )
+            return self._error(user_input, chat_log, NOT_ALLOWED_MESSAGE)
+
         turn_started = time.monotonic()
         _LOGGER.debug(
             "[timing] Assist handed over text (speech-to-text finished) %r: "
